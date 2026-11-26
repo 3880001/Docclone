@@ -1,0 +1,919 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#0f172a" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>DocClone — Multi-Page Document Replicator</title>
+  
+  <!-- External lightweight libraries via CDN for PDF export & Offline-capable OCR -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+
+  <style>
+    :root {
+      --bg: #0f172a;
+      --surface: #1e293b;
+      --surface-hover: #334155;
+      --primary: #3b82f6;
+      --primary-hover: #2563eb;
+      --accent: #10b981;
+      --danger: #ef4444;
+      --text: #f8fafc;
+      --text-muted: #94a3b8;
+      --border: #334155;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { background: var(--bg); color: var(--text); min-height: 100vh; display: flex; flex-direction: column; }
+
+    header {
+      background: var(--surface);
+      padding: 1rem 1.25rem;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      position: sticky;
+      top: 0;
+      z-index: 50;
+    }
+    header h1 { font-size: 1.15rem; font-weight: 700; display: flex; align-items: center; gap: 0.5rem; }
+    .badge { background: rgba(59, 130, 246, 0.2); color: #60a5fa; font-size: 0.7rem; padding: 0.2rem 0.5rem; border-radius: 999px; }
+
+    main { flex: 1; max-width: 960px; width: 100%; margin: 0 auto; padding: 1.25rem; display: flex; flex-direction: column; gap: 1.25rem; }
+
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 1.25rem; }
+
+    .upload-zone {
+      border: 2px dashed #475569;
+      border-radius: 10px;
+      padding: 2rem 1rem;
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 1rem;
+      transition: border-color 0.2s;
+    }
+    .upload-zone:hover { border-color: var(--primary); }
+
+    .btn-group { display: flex; flex-wrap: wrap; gap: 0.65rem; justify-content: center; width: 100%; }
+    button, .btn {
+      background: var(--primary);
+      color: white;
+      border: none;
+      padding: 0.7rem 1.15rem;
+      border-radius: 8px;
+      font-weight: 600;
+      font-size: 0.9rem;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.45rem;
+      transition: background 0.15s, transform 0.1s;
+      user-select: none;
+    }
+    button:hover, .btn:hover { background: var(--primary-hover); }
+    button:active { transform: scale(0.98); }
+    button.secondary, .btn.secondary { background: var(--surface-hover); color: var(--text); }
+    button.secondary:hover, .btn.secondary:hover { background: #475569; }
+    button.success { background: var(--accent); color: #064e3b; }
+    button.success:hover { background: #059669; color: white; }
+    button.danger { background: rgba(239, 68, 68, 0.2); color: #fca5a5; border: 1px solid rgba(239, 68, 68, 0.4); }
+    button.danger:hover { background: var(--danger); color: white; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    input[type="file"] { display: none; }
+
+    /* Workspace Grid */
+    .workspace { display: none; flex-direction: column; gap: 1.1rem; }
+    .workspace.active { display: flex; }
+
+    .canvas-container {
+      position: relative;
+      width: 100%;
+      background: #020617;
+      border-radius: 8px;
+      overflow: hidden;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      touch-action: none;
+    }
+    canvas { max-width: 100%; max-height: 60vh; display: block; }
+
+    /* Multi-Page Thumbnail Strip */
+    .pages-bar {
+      background: #020617;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 0.85rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.75rem;
+    }
+    .pages-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+    }
+    .thumbnails-strip {
+      display: flex;
+      gap: 0.75rem;
+      overflow-x: auto;
+      padding-bottom: 0.35rem;
+      align-items: center;
+    }
+    .thumb-card {
+      position: relative;
+      flex: 0 0 auto;
+      width: 92px;
+      background: var(--surface);
+      border: 2px solid var(--border);
+      border-radius: 8px;
+      padding: 4px;
+      cursor: pointer;
+      transition: border-color 0.15s, transform 0.1s;
+    }
+    .thumb-card.active {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.35);
+    }
+    .thumb-card img {
+      width: 100%;
+      height: 112px;
+      object-fit: cover;
+      border-radius: 4px;
+      display: block;
+      background: #fff;
+    }
+    .thumb-footer {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-top: 4px;
+      font-size: 0.72rem;
+      color: var(--text-muted);
+    }
+    .thumb-actions button {
+      padding: 2px 5px;
+      font-size: 0.7rem;
+      border-radius: 4px;
+      background: var(--surface-hover);
+    }
+    .thumb-delete {
+      position: absolute;
+      top: -6px;
+      right: -6px;
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      background: var(--danger);
+      color: white;
+      font-size: 0.75rem;
+      padding: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border: 2px solid var(--bg);
+    }
+
+    .controls-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.75rem;
+      align-items: center;
+      justify-content: space-between;
+      padding-top: 0.75rem;
+      border-top: 1px solid var(--border);
+    }
+
+    .filter-pills { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+    .pill {
+      padding: 0.45rem 0.85rem;
+      border-radius: 6px;
+      font-size: 0.85rem;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+      cursor: pointer;
+    }
+    .pill.active { background: var(--primary); color: white; border-color: var(--primary); }
+
+    .ocr-box {
+      width: 100%;
+      min-height: 160px;
+      background: #020617;
+      color: #e2e8f0;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.85rem;
+      font-family: monospace;
+      font-size: 0.9rem;
+      resize: vertical;
+      margin-top: 0.75rem;
+    }
+
+    .status-text { font-size: 0.85rem; color: var(--text-muted); }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>📄 DocClone <span class="badge">Multi-Page PWA</span></h1>
+  <div style="display:flex; gap:0.5rem; align-items:center;">
+    <span id="headerPageCount" class="badge hidden" style="background: rgba(16, 185, 129, 0.2); color: #34d399;">0 Pages</span>
+    <button id="installBtn" class="secondary hidden" style="padding: 0.45rem 0.85rem; font-size: 0.85rem;">📲 Install App</button>
+  </div>
+</header>
+
+<main>
+  <!-- Step 1: Capture / Upload -->
+  <section class="card" id="uploadSection">
+    <div class="upload-zone" id="dropZone">
+      <div style="font-size: 2.5rem;">📸</div>
+      <div>
+        <h2 style="font-size: 1.1rem; margin-bottom: 0.35rem;" id="uploadTitle">Scan or Upload Document Pages</h2>
+        <p class="status-text" id="uploadSubtitle">Capture one or multiple pages in a row. Select multiple files from your gallery at once or scan page-by-page.</p>
+      </div>
+      <div class="btn-group">
+        <label class="btn">
+          📷 Take Photo (Camera)
+          <input type="file" id="cameraInput" accept="image/*" capture="environment" />
+        </label>
+        <label class="btn secondary">
+          🖼️ Choose from Gallery / Files
+          <input type="file" id="galleryInput" accept="image/*" multiple />
+        </label>
+        <button id="cancelAddBtn" class="secondary hidden" onclick="returnToResult()">↩️ Back to Scanned Pages</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Step 2: Crop & Perspective Flatten -->
+  <section class="card workspace" id="cropSection">
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem;">
+      <div>
+        <h3 style="font-size: 1rem;" id="cropHeading">1. Align Document Corners</h3>
+        <p class="status-text">Drag the 4 blue handles to the exact corners of the page.</p>
+      </div>
+      <div class="btn-group" style="width:auto;">
+        <button class="secondary" onclick="cancelCrop()">✖️ Cancel</button>
+        <button class="success" onclick="processCurrentPage()">✨ Add Page to Document</button>
+      </div>
+    </div>
+    <div class="canvas-container">
+      <canvas id="cropCanvas"></canvas>
+    </div>
+  </section>
+
+  <!-- Step 3: Multi-Page Workspace & Export -->
+  <section class="card workspace" id="resultSection">
+    <!-- Multi-Page Strip -->
+    <div class="pages-bar">
+      <div class="pages-header">
+        <div>
+          <strong style="font-size: 0.95rem;" id="pageCounterLabel">Scanned Pages (1)</strong>
+          <span class="status-text" style="margin-left: 0.5rem;">Tap a page to preview or adjust</span>
+        </div>
+        <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
+          <label class="btn" style="padding: 0.45rem 0.85rem; font-size: 0.82rem;">
+            ➕ Scan Next Page
+            <input type="file" id="nextCameraInput" accept="image/*" capture="environment" />
+          </label>
+          <label class="btn secondary" style="padding: 0.45rem 0.85rem; font-size: 0.82rem;">
+            🖼️ Add from Gallery
+            <input type="file" id="nextGalleryInput" accept="image/*" multiple />
+          </label>
+        </div>
+      </div>
+      <div class="thumbnails-strip" id="thumbnailsStrip"></div>
+    </div>
+
+    <!-- Active Page Preview & Enhancement -->
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem;">
+      <div>
+        <h3 style="font-size: 1rem;" id="activePageTitle">Page 1 Preview</h3>
+        <p class="status-text">Choose enhancement mode for this page (or apply to all pages).</p>
+      </div>
+      <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
+        <button class="secondary" style="padding: 0.45rem 0.8rem; font-size: 0.82rem;" onclick="reAdjustCurrentPage()">✂️ Re-adjust Corners</button>
+        <button class="secondary" style="padding: 0.45rem 0.8rem; font-size: 0.82rem;" onclick="applyFilterToAll()">🪄 Apply Filter to All Pages</button>
+      </div>
+    </div>
+
+    <div class="filter-pills">
+      <div class="pill active" data-filter="doc-clean" onclick="setPageFilter('doc-clean')">📄 Exact Document (B&W Crisp)</div>
+      <div class="pill" data-filter="doc-color" onclick="setPageFilter('doc-color')">🎨 Color Enhanced</div>
+      <div class="pill" data-filter="original" onclick="setPageFilter('original')">🖼️ Original Flattened</div>
+    </div>
+
+    <div class="canvas-container">
+      <canvas id="resultCanvas"></canvas>
+    </div>
+
+    <div class="controls-bar">
+      <div class="btn-group" style="justify-content:flex-start; width:auto;">
+        <button class="success" id="downloadPdfBtn" onclick="downloadMultiPagePDF()">📥 Download Multi-Page PDF (1 Page)</button>
+        <button class="secondary" onclick="downloadCurrentPNG()">🖼️ Save Current Page PNG</button>
+        <button class="secondary" id="ocrBtn" onclick="runAllPagesOCR()">📝 Extract Text (All Pages)</button>
+      </div>
+      <button class="danger" style="padding: 0.55rem 0.9rem; font-size: 0.85rem;" onclick="resetAll()">🗑️ Clear All</button>
+    </div>
+
+    <div id="ocrContainer" class="hidden">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-top:0.5rem; flex-wrap:wrap; gap:0.5rem;">
+        <span class="status-text" id="ocrStatus">Extracting text...</span>
+        <div style="display:flex; gap:0.5rem;">
+          <button class="secondary" style="padding:0.4rem 0.75rem; font-size:0.8rem;" onclick="copyText()">📋 Copy All Text</button>
+          <button class="secondary" style="padding:0.4rem 0.75rem; font-size:0.8rem;" onclick="downloadWordDoc()">📄 Download .DOC</button>
+        </div>
+      </div>
+      <textarea id="ocrOutput" class="ocr-box" placeholder="Extracted text across all pages will appear here..."></textarea>
+    </div>
+  </section>
+</main>
+
+<script>
+  // --- 1. Dynamic PWA Manifest (Single-File Installability) ---
+  const manifest = {
+    name: "DocClone Multi-Page Scanner",
+    short_name: "DocClone",
+    start_url: ".",
+    display: "standalone",
+    background_color: "#0f172a",
+    theme_color: "#0f172a",
+    icons: [{
+      src: "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='20' fill='%233b82f6'/><text x='50' y='68' font-size='55' text-anchor='middle' fill='white'>📄</text></svg>",
+      sizes: "512x512",
+      type: "image/svg+xml"
+    }]
+  };
+  const manifestBlob = new Blob([JSON.stringify(manifest)], { type: 'application/json' });
+  const manifestLink = document.createElement('link');
+  manifestLink.rel = 'manifest';
+  manifestLink.href = URL.createObjectURL(manifestBlob);
+  document.head.appendChild(manifestLink);
+
+  let deferredPrompt;
+  const installBtn = document.getElementById('installBtn');
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    deferredPrompt = e;
+    installBtn.classList.remove('hidden');
+  });
+  installBtn.addEventListener('click', async () => {
+    if (!deferredPrompt) return;
+    deferredPrompt.prompt();
+    await deferredPrompt.userChoice;
+    deferredPrompt = null;
+    installBtn.classList.add('hidden');
+  });
+
+  // --- 2. Multi-Page State Management ---
+  // Each page object: { id, sourceImage, corners, rawCanvas, filteredDataUrl, thumbUrl, filter }
+  let pages = [];
+  let activePageIndex = -1;
+  let editingExistingIndex = -1; // -1 when adding new page, >= 0 when re-adjusting existing page
+  let pendingQueue = []; // Queue when user selects multiple images at once from gallery
+
+  let currentCropImage = null;
+  let corners = [];
+  let activeCorner = -1;
+  let scaleFactor = 1;
+
+  const cropCanvas = document.getElementById('cropCanvas');
+  const cropCtx = cropCanvas.getContext('2d');
+  const resultCanvas = document.getElementById('resultCanvas');
+  const resultCtx = resultCanvas.getContext('2d');
+
+  // Bind all file inputs
+  ['cameraInput', 'galleryInput', 'nextCameraInput', 'nextGalleryInput'].forEach(id => {
+    document.getElementById(id).addEventListener('change', handleFilesSelected);
+  });
+
+  function handleFilesSelected(e) {
+    const files = Array.from(e.target.files || []);
+    e.target.value = ''; // Reset input so same file can be selected again
+    if (!files.length) return;
+
+    editingExistingIndex = -1;
+    pendingQueue = files;
+    loadNextFromQueue();
+  }
+
+  function loadNextFromQueue() {
+    if (pendingQueue.length === 0) {
+      renderWorkspace();
+      return;
+    }
+    const file = pendingQueue.shift();
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      const img = new Image();
+      img.onload = () => {
+        currentCropImage = img;
+        const padX = img.width * 0.08;
+        const padY = img.height * 0.08;
+        const defaultCorners = [
+          { x: padX, y: padY },
+          { x: img.width - padX, y: padY },
+          { x: img.width - padX, y: img.height - padY },
+          { x: padX, y: img.height - padY }
+        ];
+        openCropper(img, defaultCorners);
+      };
+      img.src = ev.target.result;
+    };
+    reader.readAsDataURL(file);
+  }
+
+  // --- 3. Interactive 4-Corner Perspective Selector ---
+  function openCropper(img, initialCorners) {
+    document.getElementById('uploadSection').classList.add('hidden');
+    document.getElementById('resultSection').classList.remove('active');
+    document.getElementById('cropSection').classList.add('active');
+
+    const queueNote = pendingQueue.length > 0 ? ` (${pendingQueue.length} more queued)` : '';
+    const pageNum = editingExistingIndex >= 0 ? editingExistingIndex + 1 : pages.length + 1;
+    document.getElementById('cropHeading').textContent = `Align Corners — Page ${pageNum}${queueNote}`;
+
+    const maxW = Math.min(860, window.innerWidth - 60);
+    scaleFactor = Math.min(1, maxW / img.width);
+    cropCanvas.width = img.width * scaleFactor;
+    cropCanvas.height = img.height * scaleFactor;
+    corners = initialCorners.map(c => ({ ...c }));
+    drawCropOverlay();
+  }
+
+  function drawCropOverlay() {
+    if (!currentCropImage) return;
+    cropCtx.clearRect(0, 0, cropCanvas.width, cropCanvas.height);
+    cropCtx.drawImage(currentCropImage, 0, 0, cropCanvas.width, cropCanvas.height);
+
+    cropCtx.fillStyle = 'rgba(2, 6, 23, 0.55)';
+    cropCtx.fillRect(0, 0, cropCanvas.width, cropCanvas.height);
+
+    cropCtx.save();
+    cropCtx.beginPath();
+    corners.forEach((pt, i) => {
+      const sx = pt.x * scaleFactor, sy = pt.y * scaleFactor;
+      if (i === 0) cropCtx.moveTo(sx, sy);
+      else cropCtx.lineTo(sx, sy);
+    });
+    cropCtx.closePath();
+    cropCtx.clip();
+    cropCtx.drawImage(currentCropImage, 0, 0, cropCanvas.width, cropCanvas.height);
+    cropCtx.restore();
+
+    cropCtx.strokeStyle = '#3b82f6';
+    cropCtx.lineWidth = 2.5;
+    cropCtx.beginPath();
+    corners.forEach((pt, i) => {
+      const sx = pt.x * scaleFactor, sy = pt.y * scaleFactor;
+      if (i === 0) cropCtx.moveTo(sx, sy);
+      else cropCtx.lineTo(sx, sy);
+    });
+    cropCtx.closePath();
+    cropCtx.stroke();
+
+    corners.forEach((pt, i) => {
+      const sx = pt.x * scaleFactor, sy = pt.y * scaleFactor;
+      cropCtx.beginPath();
+      cropCtx.arc(sx, sy, 14, 0, Math.PI * 2);
+      cropCtx.fillStyle = activeCorner === i ? '#10b981' : '#3b82f6';
+      cropCtx.fill();
+      cropCtx.lineWidth = 3;
+      cropCtx.strokeStyle = '#ffffff';
+      cropCtx.stroke();
+    });
+  }
+
+  function getPointerPos(e) {
+    const rect = cropCanvas.getBoundingClientRect();
+    const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+    const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+    return {
+      x: (clientX - rect.left) * (cropCanvas.width / rect.width) / scaleFactor,
+      y: (clientY - rect.top) * (cropCanvas.height / rect.height) / scaleFactor
+    };
+  }
+
+  function onPointerDown(e) {
+    const pos = getPointerPos(e);
+    const hitRadius = 32 / scaleFactor;
+    activeCorner = corners.findIndex(c => Math.hypot(c.x - pos.x, c.y - pos.y) < hitRadius);
+    if (activeCorner !== -1) drawCropOverlay();
+  }
+
+  function onPointerMove(e) {
+    if (activeCorner === -1 || !currentCropImage) return;
+    e.preventDefault();
+    const pos = getPointerPos(e);
+    corners[activeCorner] = {
+      x: Math.max(0, Math.min(currentCropImage.width, pos.x)),
+      y: Math.max(0, Math.min(currentCropImage.height, pos.y))
+    };
+    drawCropOverlay();
+  }
+
+  function onPointerUp() {
+    activeCorner = -1;
+    drawCropOverlay();
+  }
+
+  cropCanvas.addEventListener('mousedown', onPointerDown);
+  window.addEventListener('mousemove', onPointerMove);
+  window.addEventListener('mouseup', onPointerUp);
+  cropCanvas.addEventListener('touchstart', onPointerDown, { passive: false });
+  window.addEventListener('touchmove', onPointerMove, { passive: false });
+  window.addEventListener('touchend', onPointerUp);
+
+  function cancelCrop() {
+    pendingQueue = [];
+    editingExistingIndex = -1;
+    if (pages.length > 0) {
+      renderWorkspace();
+    } else {
+      document.getElementById('cropSection').classList.remove('active');
+      document.getElementById('uploadSection').classList.remove('hidden');
+    }
+  }
+
+  // --- 4. Homography Perspective Warp & Page Storage ---
+  function processCurrentPage() {
+    const [tl, tr, br, bl] = corners;
+    const widthTop = Math.hypot(tr.x - tl.x, tr.y - tl.y);
+    const widthBot = Math.hypot(br.x - bl.x, br.y - bl.y);
+    const heightLeft = Math.hypot(bl.x - tl.x, bl.y - tl.y);
+    const heightRight = Math.hypot(br.x - tr.x, br.y - tr.y);
+
+    let outW = Math.round(Math.max(widthTop, widthBot));
+    let outH = Math.round(Math.max(heightLeft, heightRight));
+    const maxDim = 2000;
+    if (outW > maxDim || outH > maxDim) {
+      const ratio = maxDim / Math.max(outW, outH);
+      outW = Math.round(outW * ratio);
+      outH = Math.round(outH * ratio);
+    }
+
+    const rawCanvas = document.createElement('canvas');
+    rawCanvas.width = outW;
+    rawCanvas.height = outH;
+    const rawCtx = rawCanvas.getContext('2d');
+
+    const srcCanvas = document.createElement('canvas');
+    srcCanvas.width = currentCropImage.width;
+    srcCanvas.height = currentCropImage.height;
+    const srcCtx = srcCanvas.getContext('2d');
+    srcCtx.drawImage(currentCropImage, 0, 0);
+    const srcData = srcCtx.getImageData(0, 0, srcCanvas.width, srcCanvas.height);
+    const dstData = rawCtx.createImageData(outW, outH);
+
+    const H = computeHomography(
+      [{x:0, y:0}, {x:outW, y:0}, {x:outW, y:outH}, {x:0, y:outH}],
+      [tl, tr, br, bl]
+    );
+
+    const sW = srcCanvas.width, sH = srcCanvas.height;
+    const sBuf = srcData.data, dBuf = dstData.data;
+
+    for (let y = 0; y < outH; y++) {
+      for (let x = 0; x < outW; x++) {
+        const denom = H[6] * x + H[7] * y + 1;
+        const sx = (H[0] * x + H[1] * y + H[2]) / denom;
+        const sy = (H[3] * x + H[4] * y + H[5]) / denom;
+        const ix = Math.round(sx);
+        const iy = Math.round(sy);
+        const dIdx = (y * outW + x) * 4;
+
+        if (ix >= 0 && ix < sW && iy >= 0 && iy < sH) {
+          const sIdx = (iy * sW + ix) * 4;
+          dBuf[dIdx] = sBuf[sIdx];
+          dBuf[dIdx + 1] = sBuf[sIdx + 1];
+          dBuf[dIdx + 2] = sBuf[sIdx + 2];
+          dBuf[dIdx + 3] = 255;
+        }
+      }
+    }
+    rawCtx.putImageData(dstData, 0, 0);
+
+    const filterType = editingExistingIndex >= 0 ? pages[editingExistingIndex].filter : 'doc-clean';
+    const processedCanvas = renderFilteredCanvas(rawCanvas, filterType);
+    const thumbUrl = createThumbnailUrl(processedCanvas);
+
+    const pageObj = {
+      id: Date.now() + Math.random(),
+      sourceImage: currentCropImage,
+      corners: corners.map(c => ({ ...c })),
+      rawCanvas: rawCanvas,
+      filteredDataUrl: processedCanvas.toDataURL('image/jpeg', 0.92),
+      width: outW,
+      height: outH,
+      thumbUrl: thumbUrl,
+      filter: filterType
+    };
+
+    if (editingExistingIndex >= 0) {
+      pages[editingExistingIndex] = pageObj;
+      activePageIndex = editingExistingIndex;
+      editingExistingIndex = -1;
+      renderWorkspace();
+    } else {
+      pages.push(pageObj);
+      activePageIndex = pages.length - 1;
+      if (pendingQueue.length > 0) {
+        loadNextFromQueue();
+      } else {
+        renderWorkspace();
+      }
+    }
+  }
+
+  function computeHomography(src, dst) {
+    const A = [], B = [];
+    for (let i = 0; i < 4; i++) {
+      const x = src[i].x, y = src[i].y;
+      const u = dst[i].x, v = dst[i].y;
+      A.push([x, y, 1, 0, 0, 0, -u * x, -u * y]);
+      B.push(u);
+      A.push([0, 0, 0, x, y, 1, -v * x, -v * y]);
+      B.push(v);
+    }
+    return gaussianElimination(A, B);
+  }
+
+  function gaussianElimination(A, B) {
+    const n = B.length;
+    for (let i = 0; i < n; i++) {
+      let maxRow = i;
+      for (let k = i + 1; k < n; k++) if (Math.abs(A[k][i]) > Math.abs(A[maxRow][i])) maxRow = k;
+      [A[i], A[maxRow]] = [A[maxRow], A[i]];
+      [B[i], B[maxRow]] = [B[maxRow], B[i]];
+      for (let k = i + 1; k < n; k++) {
+        const c = -A[k][i] / A[i][i];
+        for (let j = i; j < n; j++) A[k][j] = i === j ? 0 : A[k][j] + c * A[i][j];
+        B[k] += c * B[i];
+      }
+    }
+    const x = new Array(n).fill(0);
+    for (let i = n - 1; i >= 0; i--) {
+      x[i] = B[i] / A[i][i];
+      for (let k = i - 1; k >= 0; k--) B[k] -= A[k][i] * x[i];
+    }
+    return x;
+  }
+
+  // --- 5. Image Filtering & Thumbnail Generation ---
+  function renderFilteredCanvas(rawCanvas, type) {
+    const out = document.createElement('canvas');
+    out.width = rawCanvas.width;
+    out.height = rawCanvas.height;
+    const ctx = out.getContext('2d');
+    ctx.drawImage(rawCanvas, 0, 0);
+
+    if (type === 'original') return out;
+
+    const imgData = ctx.getImageData(0, 0, out.width, out.height);
+    const data = imgData.data;
+
+    for (let i = 0; i < data.length; i += 4) {
+      const r = data[i], g = data[i + 1], b = data[i + 2];
+      if (type === 'doc-clean') {
+        let lum = 0.299 * r + 0.587 * g + 0.114 * b;
+        lum = (lum - 128) * 1.65 + 145;
+        const val = lum > 175 ? 255 : Math.max(0, lum * 0.85);
+        data[i] = data[i + 1] = data[i + 2] = val;
+      } else if (type === 'doc-color') {
+        data[i] = Math.min(255, Math.max(0, (r - 128) * 1.35 + 142));
+        data[i + 1] = Math.min(255, Math.max(0, (g - 128) * 1.35 + 142));
+        data[i + 2] = Math.min(255, Math.max(0, (b - 128) * 1.35 + 142));
+      }
+    }
+    ctx.putImageData(imgData, 0, 0);
+    return out;
+  }
+
+  function createThumbnailUrl(canvas) {
+    const tCanvas = document.createElement('canvas');
+    const ratio = 160 / canvas.width;
+    tCanvas.width = 160;
+    tCanvas.height = Math.round(canvas.height * ratio);
+    tCanvas.getContext('2d').drawImage(canvas, 0, 0, tCanvas.width, tCanvas.height);
+    return tCanvas.toDataURL('image/jpeg', 0.7);
+  }
+
+  // --- 6. Multi-Page UI Rendering & Controls ---
+  function renderWorkspace() {
+    if (pages.length === 0) {
+      resetAll();
+      return;
+    }
+
+    document.getElementById('uploadSection').classList.add('hidden');
+    document.getElementById('cropSection').classList.remove('active');
+    document.getElementById('resultSection').classList.add('active');
+
+    if (activePageIndex < 0 || activePageIndex >= pages.length) {
+      activePageIndex = pages.length - 1;
+    }
+
+    // Update counters
+    const count = pages.length;
+    const headerBadge = document.getElementById('headerPageCount');
+    headerBadge.classList.remove('hidden');
+    headerBadge.textContent = `${count} ${count === 1 ? 'Page' : 'Pages'}`;
+
+    document.getElementById('pageCounterLabel').textContent = `Scanned Pages (${count})`;
+    document.getElementById('activePageTitle').textContent = `Page ${activePageIndex + 1} of ${count} Preview`;
+    document.getElementById('downloadPdfBtn').textContent = `📥 Download Multi-Page PDF (${count} ${count === 1 ? 'Page' : 'Pages'})`;
+
+    // Render thumbnail strip
+    const strip = document.getElementById('thumbnailsStrip');
+    strip.innerHTML = '';
+    pages.forEach((p, idx) => {
+      const card = document.createElement('div');
+      card.className = `thumb-card ${idx === activePageIndex ? 'active' : ''}`;
+      card.onclick = () => selectPage(idx);
+
+      card.innerHTML = `
+        <button class="thumb-delete" title="Delete page" onclick="deletePage(event, ${idx})">✕</button>
+        <img src="${p.thumbUrl}" alt="Page ${idx + 1}" />
+        <div class="thumb-footer">
+          <span>Pg ${idx + 1}</span>
+          <div class="thumb-actions">
+            ${idx > 0 ? `<button title="Move Left" onclick="movePage(event, ${idx}, -1)">◀</button>` : ''}
+            ${idx < pages.length - 1 ? `<button title="Move Right" onclick="movePage(event, ${idx}, 1)">▶</button>` : ''}
+          </div>
+        </div>
+      `;
+      strip.appendChild(card);
+    });
+
+    // Draw active page onto preview canvas
+    const activePage = pages[activePageIndex];
+    const previewImg = new Image();
+    previewImg.onload = () => {
+      resultCanvas.width = activePage.width;
+      resultCanvas.height = activePage.height;
+      resultCtx.drawImage(previewImg, 0, 0);
+    };
+    previewImg.src = activePage.filteredDataUrl;
+
+    // Sync filter pill UI
+    document.querySelectorAll('.pill').forEach(pill => {
+      pill.classList.toggle('active', pill.dataset.filter === activePage.filter);
+    });
+  }
+
+  function selectPage(idx) {
+    activePageIndex = idx;
+    renderWorkspace();
+  }
+
+  function movePage(e, idx, dir) {
+    e.stopPropagation();
+    const target = idx + dir;
+    if (target < 0 || target >= pages.length) return;
+    [pages[idx], pages[target]] = [pages[target], pages[idx]];
+    if (activePageIndex === idx) activePageIndex = target;
+    else if (activePageIndex === target) activePageIndex = idx;
+    renderWorkspace();
+  }
+
+  function deletePage(e, idx) {
+    e.stopPropagation();
+    pages.splice(idx, 1);
+    if (activePageIndex >= pages.length) activePageIndex = pages.length - 1;
+    renderWorkspace();
+  }
+
+  function setPageFilter(filterType) {
+    const page = pages[activePageIndex];
+    if (!page) return;
+    page.filter = filterType;
+    const processed = renderFilteredCanvas(page.rawCanvas, filterType);
+    page.filteredDataUrl = processed.toDataURL('image/jpeg', 0.92);
+    page.thumbUrl = createThumbnailUrl(processed);
+    renderWorkspace();
+  }
+
+  function applyFilterToAll() {
+    const currentFilter = pages[activePageIndex]?.filter || 'doc-clean';
+    pages.forEach(page => {
+      page.filter = currentFilter;
+      const processed = renderFilteredCanvas(page.rawCanvas, currentFilter);
+      page.filteredDataUrl = processed.toDataURL('image/jpeg', 0.92);
+      page.thumbUrl = createThumbnailUrl(processed);
+    });
+    renderWorkspace();
+  }
+
+  function reAdjustCurrentPage() {
+    const page = pages[activePageIndex];
+    if (!page) return;
+    editingExistingIndex = activePageIndex;
+    currentCropImage = page.sourceImage;
+    openCropper(page.sourceImage, page.corners);
+  }
+
+  // --- 7. Multi-Page PDF, PNG & OCR Export ---
+  function downloadMultiPagePDF() {
+    if (pages.length === 0) return;
+    const { jsPDF } = window.jspdf;
+
+    const first = pages[0];
+    const pdf = new jsPDF({
+      orientation: first.width > first.height ? 'landscape' : 'portrait',
+      unit: 'px',
+      format: [first.width, first.height]
+    });
+
+    pages.forEach((page, idx) => {
+      const orientation = page.width > page.height ? 'landscape' : 'portrait';
+      if (idx > 0) {
+        pdf.addPage([page.width, page.height], orientation);
+      }
+      pdf.addImage(page.filteredDataUrl, 'JPEG', 0, 0, page.width, page.height);
+    });
+
+    pdf.save(`DocClone_${pages.length}Pages_${Date.now()}.pdf`);
+  }
+
+  function downloadCurrentPNG() {
+    const page = pages[activePageIndex];
+    if (!page) return;
+    const link = document.createElement('a');
+    link.download = `DocClone_Page${activePageIndex + 1}_${Date.now()}.png`;
+    link.href = resultCanvas.toDataURL('image/png');
+    link.click();
+  }
+
+  async function runAllPagesOCR() {
+    if (pages.length === 0) return;
+    const ocrContainer = document.getElementById('ocrContainer');
+    const ocrStatus = document.getElementById('ocrStatus');
+    const ocrOutput = document.getElementById('ocrOutput');
+    const ocrBtn = document.getElementById('ocrBtn');
+
+    ocrContainer.classList.remove('hidden');
+    ocrBtn.disabled = true;
+    ocrOutput.value = '';
+
+    try {
+      const worker = await Tesseract.createWorker('eng');
+      let combinedText = [];
+
+      for (let i = 0; i < pages.length; i++) {
+        ocrStatus.textContent = `Reading Page ${i + 1} of ${pages.length} locally in your browser...`;
+        const ret = await worker.recognize(pages[i].filteredDataUrl);
+        combinedText.push(`--- PAGE ${i + 1} ---\n${ret.data.text.trim()}`);
+      }
+
+      ocrOutput.value = combinedText.join('\n\n');
+      ocrStatus.textContent = `✅ Extracted text from all ${pages.length} page(s)!`;
+      await worker.terminate();
+    } catch (err) {
+      ocrStatus.textContent = "⚠️ OCR error: " + err.message;
+    } finally {
+      ocrBtn.disabled = false;
+    }
+  }
+
+  function copyText() {
+    const text = document.getElementById('ocrOutput').value;
+    navigator.clipboard.writeText(text);
+    document.getElementById('ocrStatus').textContent = "📋 All extracted text copied to clipboard!";
+  }
+
+  function downloadWordDoc() {
+    const text = document.getElementById('ocrOutput').value.replace(/\n/g, '<br>');
+    const html = `<html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word'><head><meta charset='utf-8'></head><body>${text}</body></html>`;
+    const blob = new Blob(['\ufeff', html], { type: 'application/msword' });
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = `DocClone_${pages.length}Pages_Editable_${Date.now()}.doc`;
+    link.click();
+  }
+
+  function resetAll() {
+    pages = [];
+    activePageIndex = -1;
+    editingExistingIndex = -1;
+    pendingQueue = [];
+    document.getElementById('headerPageCount').classList.add('hidden');
+    document.getElementById('cropSection').classList.remove('active');
+    document.getElementById('resultSection').classList.remove('active');
+    document.getElementById('ocrContainer').classList.add('hidden');
+    document.getElementById('uploadSection').classList.remove('hidden');
+  }
+</script>
+</body>
+</html>
