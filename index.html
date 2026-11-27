@@ -539,6 +539,7 @@
       qrContainer.style.display = 'flex';
       tabQr.classList.add('active');
       tabDoc.classList.remove('active');
+      document.getElementById('qrResultBox').classList.add('hidden');
       startQrCamera();
     }
   }
@@ -570,7 +571,7 @@
       document.getElementById('stopQrCamBtn').classList.remove('hidden');
       statusText.textContent = "Scanning... Align a QR code inside the green frame.";
       qrScanningActive = true;
-      requestAnimationFrame(tickQrCamera);
+      qrAnimFrame = requestAnimationFrame(tickQrCamera);
     } catch (err) {
       statusText.textContent = "Camera unavailable or permission denied. Use 'Scan QR from Image' to decode a photo/screenshot.";
     }
@@ -578,13 +579,22 @@
 
   function stopQrCamera() {
     qrScanningActive = false;
-    if (qrAnimFrame) cancelAnimationFrame(qrAnimFrame);
+    if (qrAnimFrame) {
+      cancelAnimationFrame(qrAnimFrame);
+      qrAnimFrame = null;
+    }
     if (qrStream) {
-      qrStream.getTracks().forEach(track => track.stop());
+      qrStream.getTracks().forEach(track => {
+        track.enabled = false;
+        track.stop();
+      });
       qrStream = null;
     }
     const video = document.getElementById('qrVideo');
-    video.srcObject = null;
+    if (video) {
+      video.pause();
+      video.srcObject = null;
+    }
     document.getElementById('qrViewportWrapper').classList.add('hidden');
     document.getElementById('startQrCamBtn').classList.remove('hidden');
     document.getElementById('stopQrCamBtn').classList.add('hidden');
@@ -603,7 +613,8 @@
       });
 
       if (code && code.data) {
-        qrScanningActive = false;
+        // Immediately stop and release the camera hardware once scanned
+        stopQrCamera();
         handleQrDetected(code.data);
         return;
       }
@@ -616,6 +627,7 @@
     e.target.value = '';
     if (!file) return;
 
+    stopQrCamera();
     const reader = new FileReader();
     reader.onload = (ev) => {
       const img = new Image();
@@ -661,7 +673,7 @@
 
     resultBox.classList.remove('hidden');
     valueEl.textContent = rawData;
-    document.getElementById('qrStatusText').textContent = "QR code decoded successfully!";
+    document.getElementById('qrStatusText').textContent = "QR code decoded! Camera stopped automatically.";
 
     const isUrl = isValidUrl(rawData);
     if (isUrl) {
@@ -673,7 +685,6 @@
       openBtn.classList.add('hidden');
     }
 
-    // Add to session history if not duplicate of most recent
     if (qrHistory[0] !== rawData) {
       qrHistory.unshift(rawData);
       renderQrHistory();
@@ -682,13 +693,7 @@
 
   function resumeQrScan() {
     document.getElementById('qrResultBox').classList.add('hidden');
-    if (qrStream) {
-      qrScanningActive = true;
-      document.getElementById('qrStatusText').textContent = "Scanning... Align a QR code inside the green frame.";
-      requestAnimationFrame(tickQrCamera);
-    } else {
-      startQrCamera();
-    }
+    startQrCamera();
   }
 
   function copyQrResult() {
